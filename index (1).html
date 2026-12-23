@@ -1,0 +1,88 @@
+<!doctype html><html lang="fr" translate="no"><head><meta charset="utf-8">
+<meta name="google" content="notranslate">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src https://tusuxgqtsglgjnylkmdw.supabase.co">
+<title>RMUSS CONTROL</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101828;color:#e6edf6;font:16px/1.45 Roboto,system-ui,sans-serif}
+main{max-width:430px;margin:auto;padding:16px}
+h1{font-size:22px;color:#58b8ff;border-bottom:3px solid #ffb52e;display:inline-block;margin:0}h2{font-size:18px;margin:22px 0 8px}
+p{margin:6px 0;color:#a9b7ca}.row{padding:12px 0;border-bottom:1px solid #2e4263}
+button,input,select{font:inherit;border-radius:10px;border:1px solid #3a5278;padding:10px 12px;background:#1b2a42;color:#e6edf6;margin:4px 4px 0 0}
+input,select{width:100%}button{cursor:pointer}.go{background:#1789e0;border-color:#1789e0;color:#fff}
+#msg{color:#ffb52e;min-height:22px}
+</style></head><body><main><h1>RMUSS CONTROL</h1><p id="msg" role="status"></p><div id="v"></div></main>
+<script>
+const URL_='https://tusuxgqtsglgjnylkmdw.supabase.co',KEY='sb_publishable_j3rL6TwpwvdVWWNU79fQcg_OEJlOjxb';
+let token=null,me=null,idle,factor=null;
+const v=document.getElementById('v'),msg=document.getElementById('msg'),$=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+async function api(path,method='GET',body){
+ const h={apikey:KEY,'Content-Type':'application/json'};
+ if(token){h.Authorization='Bearer '+token;if(method!=='GET'&&path.startsWith('/rest/'))h.Prefer='return=minimal'}
+ const r=await fetch(URL_+path,{method,headers:h,body:body&&JSON.stringify(body)});
+ const t=await r.text(),d=t?JSON.parse(t):null;
+ if(r.status===401&&token){out('Session expirée, reconnectez-vous.');throw new Error('Session expirée')}
+ if(!r.ok)throw new Error(d?.message||d?.msg||d?.error_description||'Erreur '+r.status);
+ return d}
+function out(text=''){token=me=factor=null;clearTimeout(idle);msg.textContent=text;
+ v.innerHTML='<form id="login"><h2>Connexion</h2><input id="email" type="email" placeholder="E-mail" aria-label="E-mail" required><input id="pw" type="password" placeholder="Mot de passe" aria-label="Mot de passe" required><button class="go">Se connecter</button></form>'}
+function arm(){clearTimeout(idle);if(token)idle=setTimeout(()=>out('Verrouillé après 10 minutes d’inactivité.'),600000)}
+async function secondStep(){
+ const u=await api('/auth/v1/user'),all=(u.factors||[]).filter(f=>f.factor_type==='totp');
+ const ok=all.find(f=>f.status==='verified');
+ const mine=await api('/rest/v1/profiles?select=role&id=eq.'+me.id);
+ if(!ok&&mine[0]?.role!=='admin')return show();
+ let help='<p>Saisissez le code affiché dans Google Authenticator.</p>';
+ if(ok)factor=ok.id;else{
+  for(const f of all)await api('/auth/v1/factors/'+f.id,'DELETE');
+  const n=await api('/auth/v1/factors','POST',{factor_type:'totp',friendly_name:'RMUSS admin'});factor=n.id;
+  help=`<p>Dans Google Authenticator : +, puis « Saisir une clé de configuration ». Nom : RMUSS. Clé :</p><p style="word-break:break-all;user-select:all;color:#e6edf6">${esc(n.totp.secret)}</p><p>Type : basé sur l’heure. Saisissez ensuite le code à 6 chiffres. Ne partagez jamais cette clé.</p>`}
+ v.innerHTML=`<form id="mfa"><h2>Double authentification</h2>${help}<input id="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" placeholder="Code à 6 chiffres" aria-label="Code à 6 chiffres" required><button class="go">Valider</button><button type="button" data-a="out">Annuler</button></form>`}
+async function show(){
+ const [profiles,plans]=await Promise.all([api('/rest/v1/profiles?select=*&order=full_name'),api('/rest/v1/plans?select=*')]);
+ me=profiles.find(p=>p.id===me.id);
+ let h=`<p>Bonjour ${esc(me.full_name||'')}</p><button data-a="refresh">Actualiser</button><button data-a="out">Se déconnecter</button>`;
+ if(me.role==='admin'){
+  const subs=profiles.filter(p=>p.role==='client');
+  const [devs,log]=await Promise.all([api('/rest/v1/devices?select=owner'),api('/rest/v1/audit_log?select=*&order=id.desc&limit=20')]);
+  const name=id=>profiles.find(p=>p.id===id)?.full_name||String(id).slice(0,8);
+  h+=`<h2>Abonnés (${subs.length})</h2>`+subs.map(s=>`<div class="row" data-id="${esc(s.id)}"><p>Réf. ${esc(s.id.slice(0,8))}, ${s.active?'actif':'suspendu'}, ${devs.filter(d=>d.owner===s.id).length} appareil(s)</p>
+  <label>Nom<input class="n" value="${esc(s.full_name)}"></label><label>Offre<select class="o">${plans.map(p=>`<option value="${esc(p.id)}" ${p.id===s.plan_id?'selected':''}>${esc(p.name)}</option>`).join('')}</select></label>
+  <label>Payé jusqu’au<input class="d" type="date" value="${esc(s.paid_until)}"></label>
+  <button class="go" data-a="save">Enregistrer</button><button data-a="susp" data-on="${s.active}">${s.active?'Suspendre':'Réactiver'}</button></div>`).join('')
+  +'<h2>Journal</h2>'+log.map(l=>`<p>${esc(new Date(l.at).toLocaleString('fr-FR'))} : ${esc(name(l.target))}, offre ${esc(l.details?.plan_id)}, ${l.details?.active?'actif':'suspendu'}, payé jusqu’au ${esc(l.details?.paid_until||'non renseigné')}</p>`).join('');
+ }else{
+  const devs=await api('/rest/v1/devices?select=*&order=created_at');
+  h+=`<p>${me.active?'Abonnement actif':'Abonnement suspendu'}</p><h2>Mes appareils (${devs.length})</h2>`
+  +devs.map(d=>`<div class="row" data-id="${esc(d.id)}">${esc(d.name)}<p>${d.blocked?'Bloqué':'Autorisé'}</p><button data-a="block" data-on="${d.blocked}">${d.blocked?'Autoriser':'Bloquer'}</button><button data-a="del">Retirer</button></div>`).join('')
+  +'<input id="dev" placeholder="Nom de l’appareil" aria-label="Nom de l’appareil" maxlength="60"><button class="go" data-a="add">Ajouter l’appareil</button>';
+ }
+ v.innerHTML=h}
+document.addEventListener('submit',async e=>{e.preventDefault();
+ if(e.target.id==='mfa'){msg.textContent='Vérification…';
+  try{const c=await api('/auth/v1/factors/'+factor+'/challenge','POST',{});
+   const s=await api('/auth/v1/factors/'+factor+'/verify','POST',{challenge_id:c.id,code:$('code').value.trim()});
+   token=s.access_token;await show();msg.textContent='';arm()}
+  catch(err){if(token)msg.textContent='Code refusé : '+err.message}
+  return}
+ msg.textContent='Connexion…';
+ try{const s=await api('/auth/v1/token?grant_type=password','POST',{email:$('email').value.trim(),password:$('pw').value});
+  token=s.access_token;me={id:s.user.id};await secondStep();msg.textContent='';arm()}
+ catch(err){out('Connexion impossible : '+err.message)}});
+document.addEventListener('click',async e=>{const b=e.target.closest('button[data-a]');if(!b)return;
+ const a=b.dataset.a,row=b.closest('[data-id]'),id=row&&encodeURIComponent(row.dataset.id);arm();
+ if(a==='out'){api('/auth/v1/logout','POST').catch(()=>{});return out('Vous êtes déconnecté.')}
+ if((a==='del'||(a==='susp'&&b.dataset.on==='true'))&&!b.dataset.ok){b.dataset.ok=1;b.textContent='Toucher encore pour confirmer';return}
+ b.disabled=true;msg.textContent='';
+ try{
+  if(a==='save')await api('/rest/v1/profiles?id=eq.'+id,'PATCH',{full_name:row.querySelector('.n').value.trim(),plan_id:row.querySelector('.o').value,paid_until:row.querySelector('.d').value||null});
+  if(a==='susp')await api('/rest/v1/profiles?id=eq.'+id,'PATCH',{active:b.dataset.on!=='true'});
+  if(a==='block')await api('/rest/v1/devices?id=eq.'+id,'PATCH',{blocked:b.dataset.on!=='true'});
+  if(a==='del')await api('/rest/v1/devices?id=eq.'+id,'DELETE');
+  if(a==='add'){const name=$('dev').value.trim();if(!name)throw new Error('Saisissez un nom.');await api('/rest/v1/devices','POST',{name})}
+  await show();if(token)msg.textContent=a==='refresh'?'':'Enregistré.'}
+ catch(err){if(token){msg.textContent=/row-level security/.test(err.message)?'Action refusée : abonnement suspendu ou droits insuffisants.':err.message;b.disabled=false}}});
+['input','touchstart'].forEach(n=>document.addEventListener(n,arm));
+out();
+</script></body></html>
